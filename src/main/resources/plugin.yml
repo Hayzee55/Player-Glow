@@ -1,0 +1,33 @@
+name: Glowing
+version: 1.0.0
+main: com.hayzee.Glowing
+api-version: '1.21'
+
+author: Hayzee
+description: Allows players to highlight themselves or others with colored glowing effects.
+
+commands:
+  glowing:
+    usage: /glowing help
+    description: Allows you to highlight yourself or another user.
+
+permissions:
+  glowing.*:
+    description: Allows you to use all glowing features.
+    default: op
+    children:
+      glowing.gui: true
+      glowing.anycolor: true
+      glowing.anycolor.player: true
+
+  glowing.gui:
+    description: Allows you to open the glowing GUI.
+    default: true
+
+  glowing.anycolor:
+    description: Allows you to use colored glowing on yourself.
+    default: true
+
+  glowing.anycolor.player:
+    description: Allows you to apply glowing colors to other players.
+    default: op
