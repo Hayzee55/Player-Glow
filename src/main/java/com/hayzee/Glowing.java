@@ -473,7 +473,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
             sender.sendMessage(
                     Component.text("Applied ", NamedTextColor.GREEN)
-                            .append(Component.text(glow.displayName(), glow.displayColor()))
+                            .append(rainbowText("Rainbow"))
                             .append(Component.text(
                                     " glow to " + target.getName(),
                                     NamedTextColor.GREEN
@@ -500,10 +500,10 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             if (args[0].equalsIgnoreCase("rainbow")) {
                 applyRainbow(player);
 
-                player.sendMessage(Component.text(
-                        "Glow set to Rainbow",
-                        NamedTextColor.GREEN
-                ));
+                player.sendMessage(
+                        Component.text("Glow set to ", NamedTextColor.GREEN)
+                                .append(rainbowText("Rainbow"))
+                );
                 return true;
             }
 
