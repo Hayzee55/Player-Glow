@@ -430,6 +430,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             sender.sendMessage(Component.text("/glowing <color|rainbow>", NamedTextColor.WHITE));
             sender.sendMessage(Component.text("/glowing <color|rainbow> <player>", NamedTextColor.WHITE));
             sender.sendMessage(Component.text("/glowing clear", NamedTextColor.WHITE));
+            sender.sendMessage(Component.text("/glowing clear <player>", NamedTextColor.WHITE));
 
             return true;
         }
@@ -447,6 +448,17 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
                         "Player is not online.",
                         NamedTextColor.RED
                 ));
+                return true;
+            }
+
+            if (args[0].equalsIgnoreCase("clear")) {
+                removeGlow(target);
+
+                sender.sendMessage(Component.text(
+                        "Cleared glow for " + target.getName(),
+                        NamedTextColor.GREEN
+                ));
+
                 return true;
             }
 

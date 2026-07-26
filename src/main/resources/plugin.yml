@@ -29,5 +29,5 @@ permissions:
     default: true
 
   glowing.anycolor.player:
-    description: Allows you to apply glowing colors to other players.
+    description: Allows you to apply and clear glowing colors to other players.
     default: op
