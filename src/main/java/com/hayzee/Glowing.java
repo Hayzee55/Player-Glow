@@ -20,6 +20,7 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
 import org.jspecify.annotations.NonNull;
@@ -29,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+
 public class Glowing extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
 
     private static final String ADMIN_PERMISSION = "glowing.*";
@@ -36,9 +38,9 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
     private static final String SELF_PERMISSION = "glowing.anycolor";
     private static final String PLAYER_PERMISSION = "glowing.anycolor.player";
     private static final String GUI_TITLE = "Glow Colours";
+    private static final Component GUI_TITLE_COMPONENT = Component.text(GUI_TITLE, NamedTextColor.BLUE);
     private static final int GUI_ROWS = 5;
 
-    // Slot, Glow Color, GUI&Display Color, Team ID and Display Name
     private record GlowColor(NamedTextColor color, TextColor displayColor, String teamId, String displayName) {}
     private static final Map<Integer, GlowColor> GUI_COLORS = new LinkedHashMap<>();
     static {
@@ -78,9 +80,8 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             NamedTextColor.LIGHT_PURPLE
     );
 
-    private int rainbowTask = -1;
+    private BukkitTask rainbowTask = null;
     private int rainbowIndex = 0;
-    private static final boolean KEEP_AFTER_LOGIN = true;
 
     @Override
     public void onEnable() {
@@ -95,69 +96,68 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
         command.setExecutor(this);
         command.setTabCompleter(this);
+        startRainbowTask();
+    }
+
+    private ItemStack buildGlowItem(Material material, Component displayName, List<Component> baseLore, boolean selected, boolean blankLineBeforeSelected) {
+        ItemStack item = new ItemStack(material);
+        ItemMeta meta = item.getItemMeta();
+
+        meta.displayName(displayName);
+
+        List<Component> lore = new ArrayList<>(baseLore);
+
+        if (selected) {
+            if (blankLineBeforeSelected) {
+                lore.add(Component.empty());
+            }
+            lore.add(Component.text("Selected", NamedTextColor.GREEN));
+            meta.addEnchant(Enchantment.UNBREAKING, 1, true);
+            meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+        }
+
+        meta.lore(lore);
+        item.setItemMeta(meta);
+        return item;
     }
 
     private void openGUI(Player player) {
         Inventory inv = Bukkit.createInventory(
                 null,
                 GUI_ROWS * 9,
-                Component.text(GUI_TITLE, NamedTextColor.BLUE)
+                GUI_TITLE_COMPONENT
         );
 
         String activeColor = getActiveColor(player);
         for (Map.Entry<Integer, GlowColor> entry : GUI_COLORS.entrySet()) {
-
             int slot = entry.getKey();
             GlowColor glow = entry.getValue();
             boolean selected = activeColor.equals(glow.teamId());
 
-            ItemStack item = new ItemStack(Material.PAPER);
-            ItemMeta meta = item.getItemMeta();
-
-            meta.displayName(Component.text(
-                    glow.displayName(),
-                    glow.displayColor()
-            ));
-
-            List<Component> lore = new ArrayList<>();
-            lore.add(Component.text("Click to select", NamedTextColor.BLUE));
-            lore.add(Component.empty());
-
-            if (selected) {
-                lore.add(Component.text("Selected", NamedTextColor.GREEN));
-                meta.addEnchant(Enchantment.UNBREAKING, 1,true);
-                meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-            }
-
-            meta.lore(lore);
-            item.setItemMeta(meta);
+            ItemStack item = buildGlowItem(
+                    Material.PAPER,
+                    Component.text(glow.displayName(), glow.displayColor()),
+                    List.of(Component.text("Click to select", NamedTextColor.BLUE), Component.empty()),
+                    selected,
+                    false
+            );
             inv.setItem(slot, item);
         }
 
         boolean rainbowSelected = activeColor.equalsIgnoreCase("RAINBOW");
-        ItemStack rainbow = new ItemStack(Material.NETHER_STAR);
-        ItemMeta rainbowMeta = rainbow.getItemMeta();
 
-        rainbowMeta.displayName(
-                rainbowText("Rainbow")
+        ItemStack rainbow = buildGlowItem(
+                Material.NETHER_STAR,
+                rainbowText("Rainbow"),
+                List.of(
+                        Component.text("Animated rainbow glow", NamedTextColor.BLUE),
+                        Component.empty(),
+                        Component.text("Click to select", NamedTextColor.BLUE)
+                ),
+                rainbowSelected, true
         );
 
-        List<Component> rainbowLore = new ArrayList<>();
-        rainbowLore.add(Component.text("Animated rainbow glow", NamedTextColor.BLUE));
-        rainbowLore.add(Component.empty());
-        rainbowLore.add(Component.text("Click to select", NamedTextColor.BLUE));
-
-        if (rainbowSelected) {
-            rainbowLore.add(Component.empty());
-            rainbowLore.add(Component.text("Selected", NamedTextColor.GREEN));
-            rainbowMeta.addEnchant(Enchantment.UNBREAKING, 1, true);
-            rainbowMeta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-        }
-
-        rainbowMeta.lore(rainbowLore);
-        rainbow.setItemMeta(rainbowMeta);
         inv.setItem(RAINBOW_SLOT, rainbow);
-
         ItemStack clear = new ItemStack(Material.WATER_BUCKET);
         ItemMeta clearMeta = clear.getItemMeta();
 
@@ -243,29 +243,34 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
         team.setAllowFriendlyFire(true);
         team.addEntry(player.getName());
         player.setGlowing(true);
+        startRainbowTask();
+    }
 
-        if (rainbowTask == -1) {
-            rainbowTask = Bukkit.getScheduler().scheduleSyncRepeatingTask(
-                    this,
-                    () -> {
-                        rainbowIndex++;
-
-                        if (rainbowIndex >= RAINBOW_COLORS.size()) {
-                            rainbowIndex = 0;
-                        }
-
-                        Team rainbowTeam = scoreboard.getTeam("RAINBOW_glow");
-
-                        if (rainbowTeam != null) {
-                            rainbowTeam.color(
-                                    RAINBOW_COLORS.get(rainbowIndex)
-                            );
-                        }
-                    },
-                    1L,
-                    10L
-            );
+    private void startRainbowTask() {
+        if (rainbowTask != null) {
+            return;
         }
+
+        Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
+        Team team = scoreboard.getTeam("RAINBOW_glow");
+
+        if (team == null || team.getEntries().isEmpty()) {
+            return;
+        }
+
+        rainbowTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            rainbowIndex++;
+
+            if (rainbowIndex >= RAINBOW_COLORS.size()) {
+                rainbowIndex = 0;
+            }
+
+            Team rainbowTeam = scoreboard.getTeam("RAINBOW_glow");
+
+            if (rainbowTeam != null) {
+                rainbowTeam.color(RAINBOW_COLORS.get(rainbowIndex));
+            }
+        }, 1L, 10L);
     }
 
     private void removeGlow(Player player) {
@@ -287,10 +292,9 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
                 remove.add(team);
 
-                if (team.getName().equals("RAINBOW_glow")
-                        && rainbowTask != -1) {
-                    Bukkit.getScheduler().cancelTask(rainbowTask);
-                    rainbowTask = -1;
+                if (team.getName().equals("RAINBOW_glow") && rainbowTask != null) {
+                    rainbowTask.cancel();
+                    rainbowTask = null;
                     rainbowIndex = 0;
                 }
             }
@@ -305,7 +309,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             return;
         }
 
-        if (!event.getView().title().equals(Component.text(GUI_TITLE, NamedTextColor.BLUE))) {
+        if (!event.getView().title().equals(GUI_TITLE_COMPONENT)) {
             return;
         }
 
@@ -361,8 +365,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
     @EventHandler
     public void inventoryDrag(InventoryDragEvent event) {
-        if (!event.getView().title().equals(
-                Component.text(GUI_TITLE, NamedTextColor.BLUE))) {
+        if (!event.getView().title().equals(GUI_TITLE_COMPONENT)) {
             return;
         }
         event.setCancelled(true);
@@ -372,11 +375,6 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
     public void join(PlayerJoinEvent event) {
         Player player = event.getPlayer();
 
-        if (!KEEP_AFTER_LOGIN) {
-            removeGlow(player);
-            return;
-        }
-
         Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
 
         for (Team team : scoreboard.getTeams()) {
@@ -385,6 +383,10 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
                     && team.getName().endsWith("_glow")) {
 
                 player.setGlowing(true);
+
+                if (team.getName().equals("RAINBOW_glow")) {
+                    startRainbowTask();
+                }
                 return;
             }
         }
@@ -473,7 +475,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
             sender.sendMessage(
                     Component.text("Applied ", NamedTextColor.GREEN)
-                            .append(rainbowText("Rainbow"))
+                            .append(Component.text(glow.displayName(), glow.displayColor()))
                             .append(Component.text(
                                     " glow to " + target.getName(),
                                     NamedTextColor.GREEN
@@ -588,9 +590,9 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
     @Override
     public void onDisable() {
-        if (rainbowTask != -1) {
-            Bukkit.getScheduler().cancelTask(rainbowTask);
-            rainbowTask = -1;
+        if (rainbowTask != null) {
+            rainbowTask.cancel();
+            rainbowTask = null;
         }
     }
 }
