@@ -40,6 +40,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
     private static final String ADMIN_PERMISSION = "glowing.*";
     private static final String GUI_PERMISSION = "glowing.gui";
+    private static final String RELOAD_PERMISSION = "glowing.reload";
     private static final String SELF_PERMISSION = "glowing.anycolor";
     private static final String PLAYER_PERMISSION = "glowing.anycolor.player";
     private static final String GUI_TITLE = "Glow Colors";
@@ -687,12 +688,40 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             return true;
         }
 
+        if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+
+            if (!hasPermission(sender, RELOAD_PERMISSION)) {
+                sender.sendMessage(Component.text(
+                        "You do not have permission.",
+                        NamedTextColor.RED
+                ));
+                return true;
+            }
+
+            if (patternTask != null) {
+                patternTask.cancel();
+                patternTask = null;
+            }
+
+            patterns.clear();
+            patternIndexes.clear();
+            loadPatterns();
+
+            sender.sendMessage(Component.text(
+                    "Glowing patterns reloaded.",
+                    NamedTextColor.GREEN
+            ));
+
+            return true;
+        }
+
         if (args.length == 1 && args[0].equalsIgnoreCase("help")) {
 
             sender.sendMessage(Component.text("/glowing - open menu", NamedTextColor.WHITE));
             sender.sendMessage(Component.text("/glowing <color|pattern>", NamedTextColor.WHITE));
             sender.sendMessage(Component.text("/glowing <color|pattern> <player>", NamedTextColor.WHITE));
             sender.sendMessage(Component.text("/glowing clear", NamedTextColor.WHITE));
+            sender.sendMessage(Component.text("/glowing reload", NamedTextColor.WHITE));
 
             return true;
         }
@@ -852,6 +881,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             list.add("clear");
+            list.add("reload");
             list.add("help");
 
             return list.stream()

@@ -19,6 +19,7 @@ permissions:
       glowing.gui: true
       glowing.anycolor: true
       glowing.anycolor.player: true
+      glowing.reload: true
 
   glowing.gui:
     description: Allows you to open the glowing GUI.
@@ -30,4 +31,8 @@ permissions:
 
   glowing.anycolor.player:
     description: Allows you to apply and clear glowing colors to other players.
+    default: op
+
+  glowing.reload:
+    description: Allows reloading the glowing pattern configuration.
     default: op
