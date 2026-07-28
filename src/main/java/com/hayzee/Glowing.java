@@ -706,6 +706,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             patterns.clear();
             patternIndexes.clear();
             loadPatterns();
+            startPatternTask();
 
             sender.sendMessage(Component.text(
                     "Glowing patterns reloaded.",
