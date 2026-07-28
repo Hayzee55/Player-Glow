@@ -1,5 +1,5 @@
-name: Glowing
-version: 1.0.2
+name: GlowingPlus
+version: 1.0.0
 main: com.hayzee.Glowing
 api-version: '1.21'
 

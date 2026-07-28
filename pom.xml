@@ -6,8 +6,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <groupId>com.hayzee</groupId>
-    <artifactId>Glowing</artifactId>
-    <version>1.0.2</version>
+    <artifactId>GlowingPlus</artifactId>
+    <version>1.0.0</version>
 
     <properties>
         <java.version>25</java.version>

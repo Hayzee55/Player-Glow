@@ -1,0 +1,24 @@
+patterns:
+  rainbow:
+    display-name: "Rainbow"
+    item: NETHER_STAR
+    colors:
+      - dark_red
+      - red
+      - gold
+      - yellow
+      - green
+      - dark_green
+      - dark_aqua
+      - aqua
+      - blue
+      - dark_blue
+      - dark_purple
+      - light_purple
+
+  bny:
+    display-name: "Black and Yellow"
+    item: BLACK_DYE
+    colors:
+      - black
+      - gold
