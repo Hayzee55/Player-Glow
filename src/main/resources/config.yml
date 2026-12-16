@@ -1,6 +1,6 @@
 glow: # "team" works on its own or "placeholder" for servers using TAB.
   mode: team
-storage: # leave as yaml if unsure.
+storage: # mysql or yaml, leave as yaml if unsure.
   type: yaml
   mysql:
     host: localhost
