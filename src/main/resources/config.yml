@@ -1,0 +1,17 @@
+glow: # "team" works on its own or "placeholder" for servers using TAB.
+  mode: team
+storage: # leave as yaml if unsure.
+  type: yaml
+  mysql:
+    host: localhost
+    port: 3306
+    database: glowing
+    username: glowing
+    password: ""
+    parameters: ""
+    table: glowing_players
+
+# Parameters are extra options for the MariaDB driver.
+# To encrypt the connection: "sslMode=verify-full"
+# Join several with "&" for example: "sslMode=verify-full&serverSslCert=/path/to/cert.pem"
+# Full list: https://mariadb.com/docs/connectors/mariadb-connector-j/about-mariadb-connector-j/connection-parameters
