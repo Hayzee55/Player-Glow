@@ -12,9 +12,13 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
@@ -24,12 +28,16 @@ import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
 import org.jspecify.annotations.NonNull;
-import org.bukkit.event.inventory.InventoryDragEvent;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
 
 public class Glowing extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
 
@@ -80,13 +88,30 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             NamedTextColor.LIGHT_PURPLE
     );
 
+    private final Map<UUID, String> choices = new ConcurrentHashMap<>();
+    private record LoadedChoice(String id) {}
+    private final Map<UUID, LoadedChoice> waiting = new ConcurrentHashMap<>();
+    private GlowingStorage storage;
+    private ExecutorService background;
+    private boolean placeholderMode;
     private BukkitTask rainbowTask = null;
-    private int rainbowIndex = 0;
+    private volatile int rainbowIndex = 0;
 
     @Override
     public void onEnable() {
-        Bukkit.getPluginManager().registerEvents(this, this);
+        saveDefaultConfig();
 
+        try {
+            storage = openStorage();
+        } catch (Exception e) {
+            getLogger().log(Level.SEVERE, "Could not open the glow storage. Fix the problem and restart the server.", e);
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
+        background = Executors.newSingleThreadExecutor();
+
+        Bukkit.getPluginManager().registerEvents(this, this);
+        setUpGlowMode();
         var command = getCommand("glowing");
 
         if (command == null) {
@@ -96,7 +121,51 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
         command.setExecutor(this);
         command.setTabCompleter(this);
-        startRainbowTask();
+        Bukkit.getOnlinePlayers().forEach(this::restoreChoice);
+    }
+
+    private void setUpGlowMode() {
+        String mode = getConfig().getString("glow.mode", "team").toLowerCase();
+        placeholderMode = mode.equals("placeholder");
+
+        if (!placeholderMode && !mode.equals("team")) {
+            getLogger().warning("Unknown glow.mode '" + mode + "' in config.yml, using team.");
+        }
+
+        boolean hasPlaceholderApi = Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI");
+
+        if (hasPlaceholderApi) {
+            new GlowingExpansion(this).register();
+        }
+
+        if (placeholderMode && !hasPlaceholderApi) {
+            getLogger().warning("glow.mode is placeholder, but PlaceholderAPI is not installed, so glow colours will not show.");
+        }
+    }
+
+    NamedTextColor getCurrentColor(UUID uuid) {
+        String id = choices.get(uuid);
+
+        if (id == null) {
+            return null;
+        }
+
+        if (id.equals("rainbow")) {
+            return RAINBOW_COLORS.get(rainbowIndex);
+        }
+
+        GlowColor glow = getGlowColor(id);
+        return glow == null ? null : glow.color();
+    }
+
+    private GlowingStorage openStorage() throws Exception {
+        String type = getConfig().getString("storage.type", "yaml").toLowerCase();
+
+        return switch (type) {
+            case "yaml" -> new YamlStorage(getDataFolder().toPath().resolve("data.yml"), getLogger());
+            case "mysql", "mariadb" -> new SqlStorage(getConfig().getConfigurationSection("storage.mysql"), getLogger());
+            default -> throw new IllegalArgumentException("Unknown storage.type '" + type + "' in config.yml, use yaml or mysql.");
+        };
     }
 
     private ItemStack buildGlowItem(Material material, Component displayName, List<Component> baseLore, boolean selected, boolean blankLineBeforeSelected) {
@@ -175,16 +244,41 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
     }
 
     private String getActiveColor(Player player) {
-        Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
+        return choices.getOrDefault(player.getUniqueId(), "");
+    }
 
-        for (Team team : scoreboard.getTeams()) {
-            if (team.getEntries().contains(player.getName())
-                    && team.getName().endsWith("_glow")) {
+    private void choose(Player player, String id) {
+        choices.put(player.getUniqueId(), id);
+        storeChoice(player.getUniqueId(), id);
+        showChoice(player);
+    }
 
-                return team.getName().replace("_glow", "");
+    private void storeChoice(UUID uuid, String id) {
+        background.execute(() -> {
+            try {
+                if (id == null) {
+                    storage.delete(uuid);
+                } else {
+                    storage.save(uuid, id);
+                }
+            } catch (Exception e) {
+                getLogger().log(Level.SEVERE, "Could not save the glow for " + uuid, e);
             }
+        });
+    }
+
+    private void showChoice(Player player) {
+        String id = getActiveColor(player);
+
+        if (id.equals("rainbow")) {
+            applyRainbow(player);
+            return;
         }
-        return "";
+
+        GlowColor glow = getGlowColor(id);
+        if (glow != null) {
+            applyGlow(player, glow);
+        }
     }
 
     private Component rainbowText(String text) {
@@ -214,7 +308,13 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
     private void applyGlow(Player player, GlowColor glow) {
 
-        removeGlow(player);
+        hideGlow(player);
+
+        if (placeholderMode) {
+            player.setGlowing(true);
+            return;
+        }
+
         Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
         String teamName = glow.teamId() + "_glow";
         Team team = scoreboard.getTeam(teamName);
@@ -231,7 +331,14 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
 
     private void applyRainbow(Player player) {
 
-        removeGlow(player);
+        hideGlow(player);
+        startRainbowTask();
+
+        if (placeholderMode) {
+            player.setGlowing(true);
+            return;
+        }
+
         Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
         Team team = scoreboard.getTeam("RAINBOW_glow");
 
@@ -243,7 +350,6 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
         team.setAllowFriendlyFire(true);
         team.addEntry(player.getName());
         player.setGlowing(true);
-        startRainbowTask();
     }
 
     private void startRainbowTask() {
@@ -251,21 +357,21 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             return;
         }
 
-        Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
-        Team team = scoreboard.getTeam("RAINBOW_glow");
-
-        if (team == null || team.getEntries().isEmpty()) {
-            return;
-        }
-
         rainbowTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            rainbowIndex++;
-
-            if (rainbowIndex >= RAINBOW_COLORS.size()) {
+            if (!choices.containsValue("rainbow")) {
+                rainbowTask.cancel();
+                rainbowTask = null;
                 rainbowIndex = 0;
+                return;
             }
 
-            Team rainbowTeam = scoreboard.getTeam("RAINBOW_glow");
+            rainbowIndex = (rainbowIndex + 1) % RAINBOW_COLORS.size();
+
+            if (placeholderMode) {
+                return;
+            }
+
+            Team rainbowTeam = Bukkit.getScoreboardManager().getMainScoreboard().getTeam("RAINBOW_glow");
 
             if (rainbowTeam != null) {
                 rainbowTeam.color(RAINBOW_COLORS.get(rainbowIndex));
@@ -273,7 +379,13 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
         }, 1L, 10L);
     }
 
-    private void removeGlow(Player player) {
+    private void clearChoice(Player player) {
+        choices.remove(player.getUniqueId());
+        storeChoice(player.getUniqueId(), null);
+        hideGlow(player);
+    }
+
+    private void hideGlow(Player player) {
 
         Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
         List<Team> remove = new ArrayList<>();
@@ -289,14 +401,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             if (team.getEntries().isEmpty()) {
-
                 remove.add(team);
-
-                if (team.getName().equals("RAINBOW_glow") && rainbowTask != null) {
-                    rainbowTask.cancel();
-                    rainbowTask = null;
-                    rainbowIndex = 0;
-                }
             }
         }
         remove.forEach(Team::unregister);
@@ -313,11 +418,12 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             return;
         }
 
+        event.setCancelled(true);
+
         if (event.getRawSlot() >= event.getView().getTopInventory().getSize()) {
             return;
         }
 
-        event.setCancelled(true);
         int slot = event.getRawSlot();
         boolean changed = false;
 
@@ -329,9 +435,9 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             if (getActiveColor(player).equals(glow.teamId())) {
-                removeGlow(player);
+                clearChoice(player);
             } else {
-                applyGlow(player, glow);
+                choose(player, glow.teamId());
             }
             changed = true;
         }
@@ -342,9 +448,9 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             if (getActiveColor(player).equalsIgnoreCase("RAINBOW")) {
-                removeGlow(player);
+                clearChoice(player);
             } else {
-                applyRainbow(player);
+                choose(player, "rainbow");
             }
             changed = true;
         }
@@ -354,7 +460,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
                 return;
             }
 
-            removeGlow(player);
+            clearChoice(player);
             changed = true;
         }
 
@@ -371,25 +477,85 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
         event.setCancelled(true);
     }
 
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void preLogin(AsyncPlayerPreLoginEvent event) {
+        UUID uuid = event.getUniqueId();
+        waiting.remove(uuid);
+
+        if (event.getLoginResult() != AsyncPlayerPreLoginEvent.Result.ALLOWED) {
+            return;
+        }
+
+        try {
+            String id = background.submit(() -> storage.load(uuid)).get(5, TimeUnit.SECONDS);
+            waiting.put(uuid, new LoadedChoice(id));
+        } catch (Exception e) {
+            getLogger().log(Level.WARNING, "Could not load the glow for " + event.getName() + " in time, trying again after they join.", e);
+        }
+    }
+
     @EventHandler
     public void join(PlayerJoinEvent event) {
-        Player player = event.getPlayer();
+        restoreChoice(event.getPlayer());
+    }
 
+    @EventHandler
+    public void quit(PlayerQuitEvent event) {
+        choices.remove(event.getPlayer().getUniqueId());
+    }
+
+    private void restoreChoice(Player player) {
+        UUID uuid = player.getUniqueId();
+        LoadedChoice loaded = waiting.remove(uuid);
+
+        if (loaded != null) {
+            useLoadedChoice(player, loaded.id());
+            return;
+        }
+
+        background.execute(() -> {
+            try {
+                String id = storage.load(uuid);
+                Bukkit.getScheduler().runTask(this, () -> {
+                    if (player.isOnline() && !choices.containsKey(uuid)) {
+                        useLoadedChoice(player, id);
+                    }
+                });
+            } catch (Exception e) {
+                getLogger().log(Level.SEVERE, "Could not load the glow for " + player.getName(), e);
+            }
+        });
+    }
+
+    private void useLoadedChoice(Player player, String saved) {
+        if (saved != null) {
+            choices.put(player.getUniqueId(), saved);
+            showChoice(player);
+            return;
+        }
+
+        String old = findOldTeamChoice(player);
+
+        if (old == null) {
+            return;
+        }
+
+        if (storage.importsOldTeams()) {
+            choose(player, old);
+        } else {
+            hideGlow(player);
+        }
+    }
+
+    private String findOldTeamChoice(Player player) {
         Scoreboard scoreboard = Bukkit.getScoreboardManager().getMainScoreboard();
 
         for (Team team : scoreboard.getTeams()) {
-
-            if (team.hasEntry(player.getName())
-                    && team.getName().endsWith("_glow")) {
-
-                player.setGlowing(true);
-
-                if (team.getName().equals("RAINBOW_glow")) {
-                    startRainbowTask();
-                }
-                return;
+            if (team.hasEntry(player.getName()) && team.getName().endsWith("_glow")) {
+                return team.getName().replace("_glow", "").toLowerCase();
             }
         }
+        return null;
     }
 
     private boolean hasPermission(CommandSender sender, String permission) {
@@ -415,7 +581,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
                 return true;
             }
 
-            removeGlow(player);
+            clearChoice(player);
 
             player.sendMessage(Component.text(
                     "Glow removed.",
@@ -452,7 +618,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             if (args[0].equalsIgnoreCase("clear")) {
-                removeGlow(target);
+                clearChoice(target);
 
                 sender.sendMessage(Component.text(
                         "Cleared glow for " + target.getName(),
@@ -463,7 +629,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             if (args[0].equalsIgnoreCase("rainbow")) {
-                applyRainbow(target);
+                choose(target, "rainbow");
 
                 sender.sendMessage(Component.text(
                         "Applied rainbow glow to " + target.getName(),
@@ -483,7 +649,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
                 return true;
             }
 
-            applyGlow(target, glow);
+            choose(target, glow.teamId());
 
             sender.sendMessage(
                     Component.text("Applied ", NamedTextColor.GREEN)
@@ -512,7 +678,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
             }
 
             if (args[0].equalsIgnoreCase("rainbow")) {
-                applyRainbow(player);
+                choose(player, "rainbow");
 
                 player.sendMessage(
                         Component.text("Glow set to ", NamedTextColor.GREEN)
@@ -531,7 +697,7 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
                 return true;
             }
 
-            applyGlow(player, glow);
+            choose(player, glow.teamId());
 
             player.sendMessage(
                     Component.text("Glow set to ", NamedTextColor.GREEN)
@@ -605,6 +771,22 @@ public class Glowing extends JavaPlugin implements Listener, CommandExecutor, Ta
         if (rainbowTask != null) {
             rainbowTask.cancel();
             rainbowTask = null;
+        }
+
+        if (background != null) {
+            background.shutdown();
+
+            try {
+                if (!background.awaitTermination(10, TimeUnit.SECONDS)) {
+                    getLogger().warning("Some glow choices may not have been saved.");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        if (storage != null) {
+            storage.close();
         }
     }
 }
